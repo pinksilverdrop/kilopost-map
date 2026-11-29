@@ -1,0 +1,529 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>キロポストマップ</title>
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <style>
+:root {
+  --bg: #ffffff;
+  --fg: #1f2328;
+  --muted: #656d76;
+  --border: #d0d7de;
+  --accent: #0969da;
+  --panel-shadow: 0 2px 12px rgba(0, 0, 0, 0.18);
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  font-family: system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif;
+  color: var(--fg);
+  background: var(--bg);
+}
+
+#map { position: absolute; inset: 0; }
+
+#panel {
+  position: absolute;
+  top: 12px;
+  left: 56px;
+  z-index: 1000;
+  width: 280px;
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+  background: var(--bg);
+  border-radius: 8px;
+  box-shadow: var(--panel-shadow);
+  padding: 12px 14px;
+  font-size: 13px;
+}
+
+#panel header { display: flex; align-items: center; justify-content: space-between; }
+#panel h1 { font-size: 16px; margin: 0; }
+#toggle {
+  border: none; background: none; font-size: 16px; cursor: pointer; color: var(--muted);
+  transition: transform 0.15s;
+}
+#panel.collapsed #toggle { transform: rotate(-90deg); }
+#panel.collapsed #panel-body { display: none; }
+
+#filters { display: grid; gap: 8px; margin-top: 10px; }
+#filters label { display: grid; gap: 3px; color: var(--muted); }
+#filters select, #filters input {
+  font: inherit; color: var(--fg); padding: 5px 6px;
+  border: 1px solid var(--border); border-radius: 5px; background: var(--bg); width: 100%;
+}
+#filters fieldset {
+  border: none; padding: 0; margin: 0;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 6px;
+}
+#filters legend { color: var(--muted); padding: 0; margin-bottom: 3px; }
+
+.buttons { display: flex; gap: 6px; }
+.buttons button {
+  flex: 1; font: inherit; padding: 6px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 5px; background: #f6f8fa; color: var(--fg);
+}
+.buttons button:hover { border-color: var(--accent); }
+
+#count { margin: 10px 0 6px; font-weight: 600; }
+
+#legend { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; }
+#legend li { display: flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer; }
+#legend li:hover { color: var(--accent); }
+#legend .swatch { width: 10px; height: 10px; border-radius: 50%; border: 1px solid rgba(0,0,0,.3); flex: none; }
+
+.source { color: var(--muted); font-size: 11px; margin: 10px 0 0; }
+.source a { color: var(--accent); }
+
+#loading {
+  position: absolute; inset: 0; z-index: 2000;
+  display: flex; align-items: center; justify-content: center;
+  background: rgba(255, 255, 255, 0.8); font-size: 15px;
+}
+#loading.hidden { display: none; }
+#welcome {
+  position: absolute; inset: 0; z-index: 1500;
+  display: flex; align-items: center; justify-content: center; padding: 16px;
+  background: rgba(255, 255, 255, 0.6);
+}
+#welcome.hidden { display: none; }
+.welcome-box {
+  max-width: 460px; background: var(--bg); border-radius: 10px; box-shadow: var(--panel-shadow);
+  padding: 24px; text-align: center; line-height: 1.7;
+}
+.welcome-box h2 { margin: 0 0 8px; font-size: 18px; }
+.welcome-box p { margin: 0 0 16px; font-size: 13px; }
+.welcome-box .note { margin: 16px 0 0; font-size: 12px; color: var(--muted); }
+.welcome-box a { color: var(--accent); }
+.file-button.big {
+  display: inline-block; font-size: 15px; font-weight: 600; padding: 10px 22px;
+  background: var(--accent); color: #fff; border-color: var(--accent);
+}
+.file-button.big:hover { filter: brightness(1.1); }
+
+.data-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; font-size: 12px; color: var(--muted); }
+#data-source { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-button {
+  flex: none; cursor: pointer; padding: 4px 8px; font-size: 12px; color: var(--fg);
+  border: 1px solid var(--border); border-radius: 5px; background: #f6f8fa;
+}
+.file-button:hover { border-color: var(--accent); }
+.file-button input { display: none; }
+
+#drop {
+  position: absolute; inset: 0; z-index: 3000; display: none;
+  align-items: center; justify-content: center; pointer-events: none;
+  background: rgba(9, 105, 218, 0.15); border: 4px dashed var(--accent);
+  font-size: 18px; font-weight: 600; color: var(--accent);
+}
+#drop.show { display: flex; }
+
+.kp-popup table { border-collapse: collapse; font-size: 12px; }
+.kp-popup th { text-align: left; color: var(--muted); font-weight: normal; padding: 1px 8px 1px 0; white-space: nowrap; vertical-align: top; }
+.kp-popup td { padding: 1px 0; }
+.kp-popup h3 { margin: 0 0 6px; font-size: 14px; }
+
+.kp-label {
+  background: rgba(255,255,255,.85); border: none; box-shadow: none;
+  padding: 0 3px; font-size: 11px; font-weight: 600;
+}
+.kp-label::before { display: none; }
+
+@media (max-width: 600px) {
+  #panel { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; max-height: 55%; }
+}
+  </style>
+</head>
+<body>
+  <aside id="panel">
+    <header>
+      <h1>キロポストマップ</h1>
+      <button id="toggle" type="button" aria-label="パネルを折りたたむ">▾</button>
+    </header>
+    <div id="panel-body">
+      <form id="filters" autocomplete="off">
+        <label>地方整備局
+          <select id="f-region"><option value="">すべて</option></select>
+        </label>
+        <label>事務所
+          <select id="f-office"><option value="">すべて</option></select>
+        </label>
+        <label>道路種別
+          <select id="f-type"><option value="">すべて</option></select>
+        </label>
+        <label>路線
+          <select id="f-route"><option value="">すべて</option></select>
+        </label>
+        <label>現旧新区分
+          <select id="f-status"><option value="">すべて</option></select>
+        </label>
+        <fieldset>
+          <legend>キロポスト（km）</legend>
+          <input id="f-kpmin" type="number" step="0.1" min="0" placeholder="下限">
+          <span>〜</span>
+          <input id="f-kpmax" type="number" step="0.1" min="0" placeholder="上限">
+        </fieldset>
+        <div class="buttons">
+          <button id="fit" type="button">表示範囲に合わせる</button>
+          <button id="reset" type="reset">リセット</button>
+        </div>
+      </form>
+      <p id="count">データ未読み込み</p>
+      <div class="data-row">
+        <span id="data-source">データ：—</span>
+        <label class="file-button">CSVを読み込む<input id="file" type="file" accept=".csv,text/csv"></label>
+      </div>
+      <ul id="legend"></ul>
+      <p class="source">出典：<a href="https://www.road-refpoint.go.jp/" target="_blank" rel="noopener">道路基準点案内システム</a></p>
+    </div>
+  </aside>
+  <div id="map"></div>
+  <div id="welcome">
+    <div class="welcome-box">
+      <h2>キロポストのCSVを選んでください</h2>
+      <p>道路基準点案内システムからダウンロードしたCSV（全国版・地方版）を、<br>このボタンで選ぶか、画面にドラッグ＆ドロップしてください。</p>
+      <label class="file-button big">CSVファイルを選ぶ<input id="welcome-file" type="file" accept=".csv,text/csv"></label>
+      <p class="note">CSVの入手先：<a href="https://www.road-refpoint.go.jp/" target="_blank" rel="noopener">道路基準点案内システム</a><br>
+        ファイルはこのパソコンの中だけで読み込まれ、どこにも送信されません。</p>
+    </div>
+  </div>
+  <div id="loading" class="hidden">CSVを読み込んでいます…</div>
+  <div id="drop">CSVファイルをドロップして読み込む</div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+  <script>
+'use strict';
+
+const LABEL_MIN_ZOOM = 14;   // このズーム以上でキロポスト値を常時表示
+const LABEL_MAX_COUNT = 400; // 常時表示するラベルの上限
+
+const REGION_COLORS = {
+  '北海道開発局': '#1f77b4',
+  '東北地方整備局': '#2ca02c',
+  '関東地方整備局': '#d62728',
+  '北陸地方整備局': '#9467bd',
+  '中部地方整備局': '#ff7f0e',
+  '近畿地方整備局': '#8c564b',
+  '中国地方整備局': '#e377c2',
+  '四国地方整備局': '#17becf',
+  '九州地方整備局': '#bcbd22',
+  '沖縄総合事務局': '#7f7f7f',
+};
+
+// ---- 地図 ----
+const map = L.map('map', { preferCanvas: true, zoomControl: true }).setView([37.5, 137.5], 5);
+const renderer = L.canvas({ padding: 0.5 });
+
+const baseLayers = {
+  '地理院 標準地図': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+  }),
+  '地理院 淡色地図': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {
+    maxZoom: 18,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+  }),
+  '地理院 写真': L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg', {
+    maxZoom: 18,
+    attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank">地理院タイル</a>',
+  }),
+  // OpenStreetMap公式タイルは、ダブルクリックで開いたページ（file://）からの利用を
+  // タイル利用規約違反として403で拒否するため入れていない。
+};
+baseLayers['地理院 淡色地図'].addTo(map);
+L.control.layers(baseLayers, null, { position: 'topright' }).addTo(map);
+L.control.scale({ imperial: false }).addTo(map);
+
+const pointLayer = L.layerGroup().addTo(map);
+const labelLayer = L.layerGroup().addTo(map);
+
+// ---- DOM ----
+const $ = (id) => document.getElementById(id);
+const els = {
+  region: $('f-region'), office: $('f-office'), type: $('f-type'),
+  route: $('f-route'), status: $('f-status'), kpmin: $('f-kpmin'), kpmax: $('f-kpmax'),
+  count: $('count'), legend: $('legend'), loading: $('loading'),
+  file: $('file'), source: $('data-source'), drop: $('drop'),
+  welcome: $('welcome'), welcomeFile: $('welcome-file'),
+};
+
+let records = [];
+let visible = [];
+
+// ---- CSV ----
+function parseCSV(text) {
+  const rows = [];
+  let row = [], field = '', inQuotes = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQuotes) {
+      if (c === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; } else { inQuotes = false; }
+      } else { field += c; }
+    } else if (c === '"') {
+      inQuotes = true;
+    } else if (c === ',') {
+      row.push(field); field = '';
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++;
+      row.push(field); field = '';
+      if (row.length > 1 || row[0] !== '') rows.push(row);
+      row = [];
+    } else { field += c; }
+  }
+  if (field !== '' || row.length) { row.push(field); rows.push(row); }
+  return rows;
+}
+
+const dms = (d, m, s) => Number(d) + Number(m) / 60 + Number(s) / 3600;
+
+function routeLabel(type, code) {
+  const n = String(parseInt(code, 10));
+  if (type.startsWith('一般国道')) return `国道${n}号`;
+  if (type === '高速道路') return `高速道路 ${code}`;
+  return `${type} ${code}`;
+}
+
+function toRecord(h, r) {
+  const o = {};
+  h.forEach((k, i) => { o[k] = r[i] ?? ''; });
+  const lat = dms(o['緯度（度）'], o['緯度（分）'], o['緯度（秒）']);
+  const lng = dms(o['経度（度）'], o['経度（分）'], o['経度（秒）']);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < 20 || lat > 46 || lng < 122 || lng > 154) return null;
+  return {
+    raw: o,
+    lat, lng,
+    region: o['地方整備局'],
+    office: o['事務所'],
+    type: o['道路種別'],
+    routeKey: `${o['道路種別']}|${o['路線']}`,
+    routeCode: parseInt(o['路線'], 10) || 0,
+    routeName: routeLabel(o['道路種別'], o['路線']),
+    status: o['現旧新区分'],
+    kpText: o['地点標名称'],
+    kp: parseFloat(o['地点標名称']),
+  };
+}
+
+// ---- フィルタ ----
+function uniqueSorted(list, key, sortFn) {
+  const s = [...new Set(list.map(key))].filter((v) => v !== '');
+  return sortFn ? s.sort(sortFn) : s.sort((a, b) => a.localeCompare(b, 'ja'));
+}
+
+function fillSelect(select, values, labelFn = (v) => v) {
+  const current = select.value;
+  select.length = 1; // 「すべて」だけ残す
+  for (const v of values) select.add(new Option(labelFn(v), v));
+  select.value = values.includes(current) ? current : '';
+}
+
+const regionOrder = Object.keys(REGION_COLORS);
+const TYPE_ORDER = ['一般国道（直轄）', '一般国道（その他）', '高速道路', 'その他の道路'];
+const typeRank = (t) => (TYPE_ORDER.includes(t) ? TYPE_ORDER.indexOf(t) : TYPE_ORDER.length);
+
+function matches(rec, f, skip) {
+  if (skip !== 'region' && f.region && rec.region !== f.region) return false;
+  if (skip !== 'office' && f.office && rec.office !== f.office) return false;
+  if (skip !== 'type' && f.type && rec.type !== f.type) return false;
+  if (skip !== 'route' && f.route && rec.routeKey !== f.route) return false;
+  if (skip !== 'status' && f.status && rec.status !== f.status) return false;
+  if (f.kpmin !== null && !(rec.kp >= f.kpmin)) return false;
+  if (f.kpmax !== null && !(rec.kp <= f.kpmax)) return false;
+  return true;
+}
+
+function currentFilters() {
+  const num = (el) => (el.value === '' ? null : Number(el.value));
+  return {
+    region: els.region.value, office: els.office.value, type: els.type.value,
+    route: els.route.value, status: els.status.value,
+    kpmin: num(els.kpmin), kpmax: num(els.kpmax),
+  };
+}
+
+// 他の条件で絞り込んだ結果から各プルダウンの選択肢を作り直す
+function refreshOptions() {
+  const f = currentFilters();
+  const opts = (skip) => records.filter((r) => matches(r, f, skip));
+
+  fillSelect(els.region, uniqueSorted(opts('region'), (r) => r.region,
+    (a, b) => regionOrder.indexOf(a) - regionOrder.indexOf(b)));
+  fillSelect(els.office, uniqueSorted(opts('office'), (r) => r.office));
+  fillSelect(els.type, uniqueSorted(opts('type'), (r) => r.type));
+  fillSelect(els.status, uniqueSorted(opts('status'), (r) => r.status));
+
+  const routeRecs = opts('route');
+  const routeNames = new Map(routeRecs.map((r) => [r.routeKey, r]));
+  const routeKeys = [...routeNames.keys()].sort((a, b) => {
+    const ra = routeNames.get(a), rb = routeNames.get(b);
+    return typeRank(ra.type) - typeRank(rb.type) || ra.routeCode - rb.routeCode;
+  });
+  fillSelect(els.route, routeKeys, (k) => {
+    const r = routeNames.get(k);
+    return r.type.startsWith('一般国道') && r.type !== '一般国道（直轄）'
+      ? `${r.routeName}（${r.type.replace('一般国道', '').replace(/[（）]/g, '')}）`
+      : r.routeName;
+  });
+}
+
+function applyFilters({ fit = false } = {}) {
+  refreshOptions();
+  const f = currentFilters();
+  visible = records.filter((r) => matches(r, f));
+
+  pointLayer.clearLayers();
+  for (const r of visible) pointLayer.addLayer(r.marker);
+
+  els.count.textContent = `${visible.length.toLocaleString()} 件 / 全 ${records.length.toLocaleString()} 件`;
+  updateLabels();
+  if (fit) fitToVisible();
+}
+
+function fitToVisible() {
+  if (!visible.length) return;
+  const b = L.latLngBounds(visible.map((r) => [r.lat, r.lng]));
+  map.fitBounds(b, { padding: [30, 30], maxZoom: 15 });
+}
+
+// ---- ラベル（拡大時のみ） ----
+function updateLabels() {
+  labelLayer.clearLayers();
+  if (map.getZoom() < LABEL_MIN_ZOOM) return;
+  const bounds = map.getBounds();
+  let n = 0;
+  for (const r of visible) {
+    if (!bounds.contains([r.lat, r.lng])) continue;
+    if (++n > LABEL_MAX_COUNT) break;
+    labelLayer.addLayer(L.tooltip({
+      permanent: true, direction: 'right', offset: [5, 0], className: 'kp-label',
+    }).setLatLng([r.lat, r.lng]).setContent(`${r.kpText}`));
+  }
+}
+map.on('moveend', updateLabels);
+
+// ---- ポップアップ ----
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const POPUP_FIELDS = ['地方整備局', '事務所', '道路種別', '路線', '現旧新区分', '上下区分', '補助番号',
+  '標高', '緯度経度取得方法', '標高取得方法', '更新回数', '登録内容', '更新内容', 'ucode', '業務完了日', 'データ登録日時'];
+
+function popupHtml(r) {
+  const rows = POPUP_FIELDS
+    .filter((k) => r.raw[k] !== '')
+    .map((k) => `<tr><th>${esc(k)}</th><td>${esc(r.raw[k])}</td></tr>`).join('');
+  return `<div class="kp-popup"><h3>${esc(r.routeName)} ${esc(r.kpText)} kp</h3>
+    <table>${rows}
+    <tr><th>緯度・経度</th><td>${r.lat.toFixed(6)}, ${r.lng.toFixed(6)}</td></tr></table>
+    <a href="https://maps.gsi.go.jp/#17/${r.lat.toFixed(6)}/${r.lng.toFixed(6)}/" target="_blank" rel="noopener">地理院地図で開く</a></div>`;
+}
+
+// ---- 凡例 ----
+function buildLegend() {
+  els.legend.innerHTML = '';
+  for (const [name, color] of Object.entries(REGION_COLORS)) {
+    const li = document.createElement('li');
+    li.innerHTML = `<span class="swatch" style="background:${color}"></span>${esc(name.replace(/地方整備局|開発局|総合事務局/, ''))}`;
+    li.title = `${name}で絞り込む`;
+    li.addEventListener('click', () => {
+      for (const el of [els.office, els.type, els.route, els.status, els.kpmin, els.kpmax]) el.value = '';
+      refreshOptions(); // 選択肢を全整備局に戻してから選ぶ
+      els.region.value = name;
+      applyFilters({ fit: true });
+    });
+    els.legend.appendChild(li);
+  }
+}
+
+// ---- イベント ----
+for (const el of [els.region, els.office, els.type, els.route, els.status]) {
+  el.addEventListener('change', () => applyFilters({ fit: true }));
+}
+let kpTimer;
+for (const el of [els.kpmin, els.kpmax]) {
+  el.addEventListener('input', () => { clearTimeout(kpTimer); kpTimer = setTimeout(() => applyFilters(), 300); });
+}
+$('fit').addEventListener('click', fitToVisible);
+$('filters').addEventListener('reset', () => setTimeout(() => {
+  applyFilters();
+  map.setView([37.5, 137.5], 5);
+}));
+$('toggle').addEventListener('click', () => $('panel').classList.toggle('collapsed'));
+
+// ---- 読み込み ----
+const REQUIRED_COLUMNS = ['地方整備局', '事務所', '道路種別', '路線', '地点標名称',
+  '緯度（度）', '緯度（分）', '緯度（秒）', '経度（度）', '経度（分）', '経度（秒）'];
+
+function decodeCSV(buf) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(buf).replace(/^﻿/, '');
+  } catch {
+    return new TextDecoder('shift_jis').decode(buf);
+  }
+}
+
+// CSVのバイト列を読み込んで地図に反映する。失敗時は例外を投げ、表示中のデータは変えない。
+function loadBytes(buf, sourceName) {
+  const [header = [], ...rows] = parseCSV(decodeCSV(buf));
+  const missing = REQUIRED_COLUMNS.filter((c) => !header.includes(c));
+  if (missing.length) throw new Error(`必要な列がありません：${missing.join('、')}`);
+  const next = rows.map((r) => toRecord(header, r)).filter(Boolean);
+  if (!next.length) throw new Error('座標のあるデータが1件もありません');
+
+  for (const r of next) {
+    const color = REGION_COLORS[r.region] || '#333';
+    r.marker = L.circleMarker([r.lat, r.lng], {
+      renderer, radius: 4, weight: 1, color: '#fff', fillColor: color, fillOpacity: 0.9,
+    })
+      .bindTooltip(`${esc(r.routeName)} ${esc(r.kpText)} kp`, { direction: 'top', offset: [0, -4] })
+      .bindPopup(() => popupHtml(r), { maxWidth: 320 });
+  }
+
+  records = next;
+  for (const el of [els.region, els.office, els.type, els.route, els.status, els.kpmin, els.kpmax]) el.value = '';
+  applyFilters({ fit: true });
+  els.source.textContent = `データ：${sourceName}`;
+}
+
+// ---- CSVの読み込み（ファイル選択・ドラッグ＆ドロップ） ----
+async function loadFile(file) {
+  if (!file) return;
+  els.welcome.classList.add('hidden');
+  els.loading.textContent = `${file.name} を読み込んでいます…`;
+  els.loading.classList.remove('hidden');
+  await new Promise((r) => setTimeout(r, 30)); // 表示を反映させてから重い処理へ
+  try {
+    loadBytes(await file.arrayBuffer(), file.name);
+  } catch (e) {
+    alert(`${file.name} を読み込めませんでした。\n${e.message}`);
+    if (!records.length) els.welcome.classList.remove('hidden');
+  } finally {
+    els.loading.classList.add('hidden');
+  }
+}
+
+for (const input of [els.file, els.welcomeFile]) {
+  input.addEventListener('change', () => { loadFile(input.files[0]); input.value = ''; });
+}
+
+let dragDepth = 0;
+document.addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer?.types.includes('Files')) return;
+  e.preventDefault(); dragDepth++; els.drop.classList.add('show');
+});
+document.addEventListener('dragover', (e) => { if (e.dataTransfer?.types.includes('Files')) e.preventDefault(); });
+document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; els.drop.classList.remove('show'); } });
+document.addEventListener('drop', (e) => {
+  e.preventDefault(); dragDepth = 0; els.drop.classList.remove('show');
+  loadFile(e.dataTransfer?.files[0]);
+});
+
+buildLegend();
+  </script>
+</body>
+</html>
